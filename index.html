@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pomodoro — focus timer</title>
+<meta name="description" content="A minimal pomodoro timer: 25 minutes of focus, 5 of rest. Progress ring, session counter, sound — no account, no tracking." />
+<style>
+  :root{--ink:#0a0a0b;--raised:#141417;--line:#26262b;--porcelain:#ece8e1;--dim:#a7a39c;--muted:#6b6b70;--iris:#6e56f7;--iris-b:#8b78ff;--green:#4ade80;
+    --font:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;font-family:var(--font);color:var(--porcelain);
+    background:radial-gradient(circle at 50% 30%,rgba(110,86,247,.14),transparent 60%),var(--ink);-webkit-font-smoothing:antialiased}
+  .mode{display:flex;gap:8px}
+  .mode button{font:600 .68rem var(--mono);text-transform:uppercase;letter-spacing:.1em;padding:7px 14px;border-radius:999px;border:1px solid var(--line);
+    background:transparent;color:var(--muted);cursor:pointer;transition:.25s}
+  .mode button.active{color:var(--iris-b);border-color:rgba(110,86,247,.5);background:rgba(110,86,247,.08)}
+  .ring{position:relative;width:min(300px,80vw);aspect-ratio:1}
+  svg{width:100%;height:100%;transform:rotate(-90deg)}
+  .track{fill:none;stroke:var(--line);stroke-width:6}
+  .bar{fill:none;stroke:url(#grad);stroke-width:6;stroke-linecap:round;transition:stroke-dashoffset .3s linear}
+  .time{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+  .time__digits{font:600 3.4rem var(--mono);letter-spacing:-.02em}
+  .time__label{font:600 .62rem var(--mono);text-transform:uppercase;letter-spacing:.16em;color:var(--muted)}
+  .controls{display:flex;gap:12px}
+  .btn{font:500 .9rem var(--font);padding:12px 28px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--porcelain);cursor:pointer;transition:.25s}
+  .btn:hover{border-color:var(--porcelain)}
+  .btn--primary{background:var(--porcelain);color:var(--ink);border-color:var(--porcelain);min-width:130px}
+  .btn--primary:hover{background:transparent;color:var(--porcelain)}
+  .stats{font:600 .68rem var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}
+  .stats b{color:var(--green)}
+  .foot{position:fixed;bottom:14px;font-size:.75rem;color:var(--muted)}
+  .foot a{color:var(--dim);text-decoration:none}
+</style>
+</head>
+<body>
+  <div class="mode" id="mode">
+    <button data-mins="25" class="active">Focus 25</button>
+    <button data-mins="5">Break 5</button>
+    <button data-mins="15">Long 15</button>
+  </div>
+
+  <div class="ring">
+    <svg viewBox="0 0 100 100">
+      <defs><linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#8b78ff"/><stop offset="100%" stop-color="#6e56f7"/>
+      </linearGradient></defs>
+      <circle class="track" cx="50" cy="50" r="46"/>
+      <circle class="bar" id="bar" cx="50" cy="50" r="46"/>
+    </svg>
+    <div class="time">
+      <div class="time__digits" id="digits">25:00</div>
+      <div class="time__label" id="label">Focus</div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button class="btn btn--primary" id="toggle">Start</button>
+    <button class="btn" id="reset">Reset</button>
+  </div>
+
+  <div class="stats">Sessions today: <b id="count">0</b></div>
+  <footer class="foot"><a href="https://github.com/Ansagan359/pomodoro-timer" target="_blank" rel="noopener">Source on GitHub</a></footer>
+
+<script>
+(() => {
+  'use strict';
+  const KEY = 'pomodoro.count.' + new Date().toISOString().slice(0, 10);
+  const CIRC = 2 * Math.PI * 46;
+
+  const bar = document.getElementById('bar');
+  const digits = document.getElementById('digits');
+  const label = document.getElementById('label');
+  const toggle = document.getElementById('toggle');
+  const countEl = document.getElementById('count');
+  bar.style.strokeDasharray = CIRC;
+
+  let total = 25 * 60, left = total, timer = null;
+
+  const load = () => { try { return Number(localStorage.getItem(KEY)) || 0; } catch (_) { return 0; } };
+  const bump = () => { try { localStorage.setItem(KEY, String(load() + 1)); } catch (_) {} countEl.textContent = load(); };
+  countEl.textContent = load();
+
+  function draw() {
+    const m = String(Math.floor(left / 60)).padStart(2, '0');
+    const s = String(left % 60).padStart(2, '0');
+    digits.textContent = m + ':' + s;
+    document.title = m + ':' + s + ' — Pomodoro';
+    bar.style.strokeDashoffset = CIRC * (1 - left / total);
+  }
+
+  function beep() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.frequency.value = 660; gain.gain.value = 0.08;
+      osc.start(); osc.stop(ctx.currentTime + 0.6);
+    } catch (_) { /* sound blocked — fine */ }
+  }
+
+  function tick() {
+    left -= 1;
+    if (left <= 0) {
+      stop();
+      left = 0;
+      draw();
+      beep();
+      if (label.textContent === 'Focus') bump();
+      return;
+    }
+    draw();
+  }
+
+  function start() { if (!timer) { timer = setInterval(tick, 1000); toggle.textContent = 'Pause'; } }
+  function stop() { clearInterval(timer); timer = null; toggle.textContent = 'Start'; }
+
+  toggle.addEventListener('click', () => (timer ? stop() : start()));
+  document.getElementById('reset').addEventListener('click', () => { stop(); left = total; draw(); });
+
+  document.getElementById('mode').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-mins]');
+    if (!btn) return;
+    document.querySelectorAll('.mode button').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    label.textContent = btn.textContent.split(' ')[0];
+    stop();
+    total = left = Number(btn.dataset.mins) * 60;
+    draw();
+  });
+
+  draw();
+})();
+</script>
+</body>
+</html>
